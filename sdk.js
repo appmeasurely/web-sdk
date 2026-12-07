@@ -3,16 +3,28 @@
 
   // ── Constants ─────────────────────────────────────────────────────────────
   var ENDPOINT = 'https://uqvknwgcpptxnbmsubkc.supabase.co/functions/v1/track-event';
-  var SDK_VERSION = '1.1.0';
+  var SDK_VERSION = '1.2.0';
   var SESSION_TIMEOUT = 30 * 60 * 1000; // 30 minutes
   var QUEUE_KEY = 'am_queue';
   var VISITOR_KEY = 'am_visitor_id';
   var SESSION_KEY = 'am_session';
   var CUSTOMER_KEY = 'am_customer_user_id';
 
+  // Query parameters that are kept in the page address we send. Everything
+  // else (tokens, ids, emails, anything a page puts after "?") and the
+  // "#fragment" is removed by default. (Privacy change, v1.2.0.)
+  var KEEP_PARAMS = [
+    'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
+    'gclid', 'gbraid', 'wbraid', 'fbclid', 'ttclid', 'msclkid'
+  ];
+
   // ── State ─────────────────────────────────────────────────────────────────
   var siteId = window.AM_SITE_ID;
   var debugMode = window.AM_DEBUG || false;
+  // Opt-in to the old behaviour (send the complete address): window.AM_FULL_URL = true
+  var fullUrl = window.AM_FULL_URL === true;
+  // Set window.AM_SEND_TITLE = false to stop sending the page title.
+  var sendTitle = window.AM_SEND_TITLE !== false;
   var queue = [];
   var sending = false;
   var sessionId = null;
@@ -119,6 +131,39 @@
     return params;
   }
 
+  // The page address we send: origin + path, plus only the campaign
+  // parameters listed in KEEP_PARAMS. No "#fragment", no other query values.
+  function getSafeUrl() {
+    if (fullUrl) return window.location.href;
+    var kept = [];
+    var search = window.location.search || '';
+    if (search.charAt(0) === '?') search = search.substring(1);
+    if (search) {
+      search.split('&').forEach(function(pair) {
+        if (!pair) return;
+        var key = pair.split('=')[0];
+        try { key = decodeURIComponent(key).toLowerCase(); } catch(e) { key = String(key).toLowerCase(); }
+        if (KEEP_PARAMS.indexOf(key) > -1) kept.push(pair);
+      });
+    }
+    var base = window.location.origin || (window.location.protocol + '//' + window.location.host);
+    return base + window.location.pathname + (kept.length ? '?' + kept.join('&') : '');
+  }
+
+  // The referring page, reduced to its address without query or fragment.
+  function getSafeReferrer() {
+    var ref = document.referrer;
+    if (!ref) return null;
+    if (fullUrl) return ref;
+    try {
+      var a = document.createElement('a');
+      a.href = ref;
+      return a.protocol + '//' + a.host + a.pathname;
+    } catch(e) {
+      return null;
+    }
+  }
+
   function buildBasePayload(eventName) {
     var utmParams = getUTMParams();
     var payload = {
@@ -126,10 +171,10 @@
       visitor_id: getVisitorId(),
       session_id: getOrCreateSession(),
       event: eventName,
-      url: window.location.href,
+      url: getSafeUrl(),
       path: window.location.pathname,
-      referrer: document.referrer || null,
-      title: document.title,
+      referrer: getSafeReferrer(),
+      title: sendTitle ? document.title : null,
       device_type: getDeviceType(),
       browser: getBrowser(),
       os: getOS(),
